@@ -97,10 +97,60 @@ const startDebate = async (req, res) => {
     }
 
     // Mark debate as completed
-    await Debate.findByIdAndUpdate(debate._id, { status: "completed" });
+    // Generate AI Verdict
+res.write(`data: ${JSON.stringify({ type: "verdict_start" })}\n\n`);
 
-    res.write(`data: ${JSON.stringify({ type: "debate_complete", debateId: debate._id })}\n\n`);
-    res.end();
+const allMessages = await Debate.findById(debate._id).select('messages');
+const forArgs = allMessages.messages.filter(m => m.side === 'FOR').map((m, i) => `Round ${m.round} FOR: ${m.content}`).join('\n\n');
+const againstArgs = allMessages.messages.filter(m => m.side === 'AGAINST').map((m, i) => `Round ${m.round} AGAINST: ${m.content}`).join('\n\n');
+
+const verdictStream = await groq.chat.completions.create({
+  model: "llama-3.3-70b-versatile",
+  messages: [
+    {
+      role: "system",
+      content: "You are an objective debate judge. Analyze both sides fairly and give a clear verdict."
+    },
+    {
+      role: "user",
+      content: `Topic: "${topic}"
+
+FOR arguments:
+${forArgs}
+
+AGAINST arguments:
+${againstArgs}
+
+As an objective judge, analyze both sides and provide:
+1. Which side argued more effectively and why (2 sentences)
+2. The strongest argument made in the entire debate (1 sentence)
+3. The weakest argument made (1 sentence)
+4. Your final verdict (1 sentence)
+
+Keep total response under 150 words. Be direct and fair.`
+    }
+  ],
+  stream: true,
+  max_tokens: 200,
+});
+
+let verdictText = '';
+for await (const chunk of verdictStream) {
+  const token = chunk.choices[0]?.delta?.content || '';
+  if (token) {
+    verdictText += token;
+    res.write(`data: ${JSON.stringify({ type: "verdict_token", token })}\n\n`);
+  }
+}
+
+// Save verdict and mark complete
+await Debate.findByIdAndUpdate(debate._id, {
+  status: "completed",
+  verdict: verdictText
+});
+
+res.write(`data: ${JSON.stringify({ type: "debate_complete", debateId: debate._id })}\n\n`);
+res.end();
 
   } catch (error) {
     console.error("Debate error:", error.message);
