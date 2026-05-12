@@ -8,7 +8,7 @@ connectDB();
 
 const app = express();
 
-app.use(cors({ origin: "http://localhost:5173", credentials: true }));
+app.use(cors({ origin: ["http://localhost:5173", "https://thinklens-client.vercel.app", /\.vercel\.app$/ ], credentials: true }));
 app.use(express.json());
 
 app.use("/api/auth", require("./routes/authRoutes"));
